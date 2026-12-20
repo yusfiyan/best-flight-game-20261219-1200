@@ -386,7 +386,7 @@ export function stageShot(state, shot) {
     state.showLayers = true;
     state.stageCam = null;
   } else if (shot === 'landing') {
-    Object.assign(f, { x: 8800, y: 100, altFt: 96, headingDeg: 270, speedKt: 72, throttle: 0.34, fuel: 57, cargoSacks: 0, t: 215, bankDeg: 1, pitchDeg: 2 });
+    Object.assign(f, { x: 8850, y: 100, altFt: 95, headingDeg: 270, speedKt: 72, throttle: 0.34, fuel: 57, cargoSacks: 0, t: 215, bankDeg: 1, pitchDeg: 2 });
     state.activeRing = 12;
     state.ringScores = [138, 124, 131, 118, 142, 109, 126, 97, 133, 121, 115, 108];
     state.dropScores = [210, 176, 154];
@@ -394,7 +394,7 @@ export function stageShot(state, shot) {
     state.landing = { grade: 87, sinkFpm: 132, alignDeg: 2, zoneM: 38, strip: 'C' };
     state.phase = 'approach';
     state.showGrade = true;
-    state.stageCam = { backM: 150, focal: 760 };
+    state.stageCam = { backM: 105, upFt: 40, focal: 920 };
     state.scoreBreakdown = missionScore(state);
     state.score = state.scoreBreakdown.total;
   }

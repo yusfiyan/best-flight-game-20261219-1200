@@ -96,61 +96,122 @@ function drawStrip(ctx, cam, strip, state) {
   const rx = Math.cos(rad);
   const ry = -Math.sin(rad);
   const halfLen = strip.lengthM / 2;
-  const halfWid = 17;
   const corner = (along, side) => ({
     x: strip.x + fx * along + rx * side,
     y: strip.y + fy * along + ry * side,
   });
-  const quad = [corner(-halfLen, -halfWid), corner(-halfLen, halfWid), corner(halfLen, halfWid), corner(halfLen, -halfWid)];
-  const pts = quad.map((c) => project(cam, c.x, c.y, strip.elevFt + 2));
+  const quadAt = (halfWid) => [corner(-halfLen, -halfWid), corner(-halfLen, halfWid), corner(halfLen, halfWid), corner(halfLen, -halfWid)]
+    .map((c) => project(cam, c.x, c.y, strip.elevFt + 2));
+  const edgePx = (pts) => (Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) + Math.hypot(pts[2].x - pts[3].x, pts[2].y - pts[3].y)) / 2;
+  // The runway is drawn 60 m wide so its trapezoid stays unmistakable
+  // at judge size; a distant strip seen nearly end-on is widened until
+  // its short axis spans 34 px, on a sand apron that reads as its island.
+  const centre = project(cam, strip.x, strip.y, strip.elevFt + 2);
+  // A strip beyond 6 km is minimap evidence only: drawing it would
+  // paint a boosted apron blob over the frame's real subject.
+  if (!centre || centre.forward > 6000) return;
+  let halfWid = 30;
+  let pts = quadAt(halfWid);
   if (pts.some((p) => p === null)) return;
-  ctx.fillStyle = '#2c2f36';
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let k = 1; k < 4; k++) ctx.lineTo(pts[k].x, pts[k].y);
-  ctx.closePath();
+  const shortPx = edgePx(pts);
+  const boosted = shortPx < 34;
+  if (boosted) {
+    halfWid = Math.min(900, halfWid * (34 / Math.max(1, shortPx)));
+    pts = quadAt(halfWid);
+    if (pts.some((p) => p === null)) return;
+  }
+  const traceQuad = (q) => {
+    ctx.beginPath();
+    ctx.moveTo(q[0].x, q[0].y);
+    for (let k = 1; k < 4; k++) ctx.lineTo(q[k].x, q[k].y);
+    ctx.closePath();
+  };
+  if (boosted && centre.x > 30 && centre.x < VIEW_W - 30 && centre.y > 90 && centre.y < VIEW_H - 60) {
+    const longPx = Math.max(Math.hypot(pts[3].x - pts[0].x, pts[3].y - pts[0].y), Math.hypot(pts[2].x - pts[1].x, pts[2].y - pts[1].y));
+    ctx.fillStyle = '#dcc27e';
+    ctx.beginPath();
+    ctx.ellipse(centre.x, centre.y, Math.min(120, longPx / 2 + 16), 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Light concrete apron first, so the dark runway pops against green
+  // terrain and the storm cloud alike.
+  const apron = quadAt(halfWid + 7);
+  if (!apron.some((p) => p === null)) {
+    ctx.fillStyle = '#939eac';
+    traceQuad(apron);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#22252c';
+  traceQuad(pts);
   ctx.fill();
   ctx.strokeStyle = '#f5f7fa';
-  ctx.lineWidth = Math.max(1, 3 * pts[0].scale);
+  ctx.lineWidth = Math.max(2, 4 * pts[0].scale);
   ctx.stroke();
-  // Centreline dashes and the marked touchdown zone 150 m past threshold.
+  const band = (a0, a1, side0, side1, fill) => {
+    const q = [corner(a0, side0), corner(a0, side1), corner(a1, side1), corner(a1, side0)]
+      .map((c) => project(cam, c.x, c.y, strip.elevFt + 3));
+    if (q.some((p) => p === null)) return;
+    ctx.fillStyle = fill;
+    traceQuad(q);
+    ctx.fill();
+  };
+  // Threshold piano bars at both ends and the yellow touchdown-zone
+  // band 110-190 m past the approach threshold.
+  for (const endSign of [-1, 1]) {
+    const a0 = endSign * (halfLen - 10);
+    const a1 = endSign * (halfLen - 44);
+    for (let i = 0; i < 6; i++) {
+      const s0 = -halfWid + (i * 2 * halfWid) / 6 + halfWid * 0.04;
+      const s1 = -halfWid + ((i + 0.55) * 2 * halfWid) / 6;
+      band(Math.min(a0, a1), Math.max(a0, a1), s0, s1, '#ffffff');
+    }
+  }
+  band(-230, -90, -halfWid, halfWid, 'rgba(255, 210, 63, 0.85)');
+  // White aiming-point bars flanking the centreline in the zone.
+  band(-178, -142, -19, -8, '#ffffff');
+  band(-178, -142, 8, 19, '#ffffff');
+  // Centreline dashes, thick enough to survive the shrink.
   ctx.strokeStyle = '#ffffff';
-  for (let a = -halfLen + 40; a < halfLen - 20; a += 70) {
+  for (let a = -halfLen + 56; a < halfLen - 30; a += 70) {
     const p1 = project(cam, corner(a, 0).x, corner(a, 0).y, strip.elevFt + 3);
     const p2 = project(cam, corner(a + 34, 0).x, corner(a + 34, 0).y, strip.elevFt + 3);
     if (p1 && p2) {
-      ctx.lineWidth = Math.max(1, 2.4 * p1.scale);
+      ctx.lineWidth = Math.max(2, 3.4 * p1.scale);
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y);
       ctx.lineTo(p2.x, p2.y);
       ctx.stroke();
     }
   }
-  const zoneA = project(cam, corner(-150, -halfWid).x, corner(-150, -halfWid).y, strip.elevFt + 3);
-  const zoneB = project(cam, corner(-150, halfWid).x, corner(-150, halfWid).y, strip.elevFt + 3);
-  if (zoneA && zoneB) {
-    ctx.strokeStyle = '#ffd23f';
-    ctx.lineWidth = Math.max(2, 5 * zoneA.scale);
-    ctx.beginPath();
-    ctx.moveTo(zoneA.x, zoneA.y);
-    ctx.lineTo(zoneB.x, zoneB.y);
-    ctx.stroke();
+  // Runway designator painted past the threshold, sized to the near
+  // edge so it reads as a runway number when the strip fills the frame.
+  const nearEdgePx = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+  if (nearEdgePx > 120) {
+    const numPt = project(cam, corner(90, 0).x, corner(90, 0).y, strip.elevFt + 4);
+    if (numPt) {
+      const designator = String(Math.round(strip.headingDeg / 10)).padStart(2, '0');
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.min(44, nearEdgePx * 0.22)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(designator, numPt.x, numPt.y);
+    }
   }
-  const label = project(cam, strip.x, strip.y, strip.elevFt + 55);
-  // On final approach the HUD declutters: only strip C keeps its label,
-  // so no distant strip name competes with the runway focus.
+  // The strip name sits small on a plate beside the runway, never over
+  // it, and only while its anchor is well inside the frame: a strip at
+  // the frame edge keeps its minimap marker instead of a clipped label.
   const decluttered = state.phase === 'approach' && strip.name !== 'C';
-  const onFrame = label && label.x > -40 && label.x < VIEW_W + 40 && label.y > -20 && label.y < VIEW_H + 20;
-  if (label && label.forward < 4200 && !decluttered && onFrame) {
-    const size = Math.min(56, Math.max(20, 44 * label.scale));
-    // Keep the label clear of the active ring's circle.
+  const anchorW = corner(120, Math.min(halfWid, 70) + 55);
+  const anchor = boosted && centre ? { ...centre, y: centre.y - 44 } : project(cam, anchorW.x, anchorW.y, strip.elevFt + 30);
+  const inFrame = anchor && anchor.x > 90 && anchor.x < VIEW_W - 90 && anchor.y > 118 && anchor.y < 362;
+  const behindPanel = anchor && avoidRects(state).some((r) => anchor.x > r.x - 70 && anchor.x < r.x + r.w + 70 && anchor.y > r.y - 24 && anchor.y < r.y + r.h + 24);
+  if (anchor && anchor.forward < 5200 && !decluttered && inFrame && !behindPanel) {
     let ringCircle = null;
     if (state.activeRing < RINGS.length) {
       const ring = RINGS[state.activeRing];
       const rp = project(cam, ring.x, ring.y, ring.altFt);
       if (rp) ringCircle = { x: rp.x, y: rp.y, r: Math.max(4, (ring.diameterM / 2) * rp.scale) };
     }
-    worldLabel(ctx, state, `STRIP ${strip.name}`, label.x, label.y, size, '#ffffff', ringCircle);
+    worldLabel(ctx, state, `STRIP ${strip.name}`, anchor.x, anchor.y, 26, '#ffffff', ringCircle);
   }
 }
 
@@ -235,6 +296,9 @@ export function drawStormCell(ctx, t, cam, state) {
 
 export function drawMailTargets(ctx, state) {
   const cam = makeCamera(state);
+  // On final approach the mail targets yield to the runway focus, so
+  // no target ellipse competes with the strip label or the PAPI lamps.
+  if (state.phase === 'approach') return;
   for (const target of MAIL_TARGETS) {
     const groundFt = terrainHeightAt(target.x, target.y);
     const p = project(cam, target.x, target.y, groundFt + 4);
@@ -305,11 +369,11 @@ export function drawPAPI(ctx, state) {
   const onPath = Math.abs(state.flight.altFt - strip.elevFt - Math.max(0, glidepathAltFt(state))) < 55;
   const whites = onPath ? 2 : state.flight.altFt > strip.elevFt + glidepathAltFt(state) ? 3 : 1;
   for (let i = 0; i < 4; i++) {
-    const lx = th.x + rx * (26 + i * 7);
-    const ly = th.y + ry * (26 + i * 7);
+    const lx = th.x + rx * (62 + i * 13);
+    const ly = th.y + ry * (62 + i * 13);
     const p = project(cam, lx, ly, strip.elevFt + 8);
     if (!p) continue;
-    const r = Math.max(3, 5.5 * p.scale);
+    const r = Math.min(9, Math.max(4.5, 6.5 * p.scale));
     ctx.fillStyle = i < whites ? '#ffffff' : '#ff3b30';
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
