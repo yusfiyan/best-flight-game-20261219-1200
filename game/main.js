@@ -366,7 +366,7 @@ export function stageShot(state, shot) {
     state.activeRing = 3;
     state.ringScores = [138, 124, 131];
     state.score = 812;
-    state.stageCam = { focal: 760 };
+    state.stageCam = { focal: 840 };
   } else if (shot === 'drop') {
     Object.assign(f, { x: 4986, y: 608, altFt: 330, headingDeg: 60, speedKt: 88, throttle: 0.55, fuel: 104, cargoSacks: 2, t: 188, bankDeg: -6, pitchDeg: 9 });
     state.activeRing = 7;
