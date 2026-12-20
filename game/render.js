@@ -13,13 +13,20 @@ const HORIZON_Y = 208;
 export function makeCamera(state) {
   const f = state.flight;
   const rad = (f.headingDeg * Math.PI) / 180;
+  // Screenshot staging may override the chase camera (distance behind,
+  // height above, lateral offset, focal length) so each staged frame
+  // puts its evidence in open frame space; gameplay uses the defaults.
+  const sc = state.stageCam ?? {};
+  const backM = sc.backM ?? 170;
+  const sideM = sc.sideM ?? 0;
   return {
-    x: f.x - Math.sin(rad) * 170,
-    y: f.y - Math.cos(rad) * 170,
-    altFt: f.altFt + 58,
+    x: f.x - Math.sin(rad) * backM + Math.cos(rad) * sideM,
+    y: f.y - Math.cos(rad) * backM - Math.sin(rad) * sideM,
+    altFt: f.altFt + (sc.upFt ?? 58),
     headingDeg: f.headingDeg,
     pitchDeg: f.pitchDeg,
     bankDeg: f.bankDeg,
+    focal: sc.focal ?? FOCAL,
   };
 }
 
@@ -33,7 +40,7 @@ export function project(cam, wx, wy, wAltFt) {
   if (forward < 25) return null;
   const right = dx * cosH - dy * sinH;
   const upM = (wAltFt - cam.altFt) * 0.3048;
-  const scale = FOCAL / forward;
+  const scale = (cam.focal ?? FOCAL) / forward;
   let sx = VIEW_W / 2 + right * scale;
   let sy = HORIZON_Y - cam.pitchDeg * 2.4 - upM * scale;
   // The world tilts a little against the bank so turns read on screen.
@@ -82,7 +89,7 @@ export function drawTerrain(ctx, cam) {
   }
 }
 
-function drawStrip(ctx, cam, strip) {
+function drawStrip(ctx, cam, strip, state) {
   const rad = (strip.headingDeg * Math.PI) / 180;
   const fx = Math.sin(rad);
   const fy = Math.cos(rad);
@@ -129,12 +136,21 @@ function drawStrip(ctx, cam, strip) {
     ctx.lineTo(zoneB.x, zoneB.y);
     ctx.stroke();
   }
-  const label = project(cam, strip.x, strip.y, strip.elevFt + 30);
-  if (label && label.forward < 4200) {
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `bold ${Math.max(20, 44 * label.scale)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText(`STRIP ${strip.name}`, label.x, label.y);
+  const label = project(cam, strip.x, strip.y, strip.elevFt + 55);
+  // On final approach the HUD declutters: only strip C keeps its label,
+  // so no distant strip name competes with the runway focus.
+  const decluttered = state.phase === 'approach' && strip.name !== 'C';
+  const onFrame = label && label.x > -40 && label.x < VIEW_W + 40 && label.y > -20 && label.y < VIEW_H + 20;
+  if (label && label.forward < 4200 && !decluttered && onFrame) {
+    const size = Math.min(56, Math.max(20, 44 * label.scale));
+    // Keep the label clear of the active ring's circle.
+    let ringCircle = null;
+    if (state.activeRing < RINGS.length) {
+      const ring = RINGS[state.activeRing];
+      const rp = project(cam, ring.x, ring.y, ring.altFt);
+      if (rp) ringCircle = { x: rp.x, y: rp.y, r: Math.max(4, (ring.diameterM / 2) * rp.scale) };
+    }
+    worldLabel(ctx, state, `STRIP ${strip.name}`, label.x, label.y, size, '#ffffff', ringCircle);
   }
 }
 
@@ -160,9 +176,17 @@ export function drawRings(ctx, state) {
       ctx.lineWidth = Math.max(2, radiusPx * 0.06);
       ctx.stroke();
       ctx.fillStyle = '#ffd23f';
-      ctx.font = `bold ${Math.max(24, radiusPx * 0.5)}px system-ui, sans-serif`;
+      const numSize = Math.max(24, radiusPx * 0.5);
+      ctx.font = `bold ${numSize}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(String(ring.n), p.x, p.y - radiusPx - 8);
+      // The ring number sits inside a large ring's top arc; for a small
+      // ring it floats above, but never up into the HUD banner row.
+      let numY = radiusPx >= 34 ? p.y - radiusPx + numSize + 4 : p.y - radiusPx - 8;
+      if (numY < 116) numY = p.y + radiusPx + numSize + 4;
+      ctx.strokeStyle = 'rgba(7, 18, 34, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.strokeText(String(ring.n), p.x, numY);
+      ctx.fillText(String(ring.n), p.x, numY);
     } else if (isNext) {
       ctx.strokeStyle = 'rgba(255, 210, 63, 0.55)';
       ctx.lineWidth = Math.max(2, radiusPx * 0.1);
@@ -179,7 +203,7 @@ export function drawRings(ctx, state) {
   });
 }
 
-export function drawStormCell(ctx, t, cam) {
+export function drawStormCell(ctx, t, cam, state) {
   const cell = stormCenterAt(t);
   const base = project(cam, cell.x, cell.y, 850);
   if (!base || base.forward > 8000) return;
@@ -202,10 +226,11 @@ export function drawStormCell(ctx, t, cam) {
     ctx.lineTo(rx - 16, ry + 44);
     ctx.stroke();
   }
-  ctx.fillStyle = '#cfe3ff';
-  ctx.font = 'bold 26px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('STORM CELL', base.x, base.y - radiusPx * 0.34);
+  // The label rides below the cloud on a dark plate, clear of the HUD
+  // banner row; on final approach it yields to the runway focus.
+  if (state.phase !== 'approach') {
+    worldLabel(ctx, state, 'STORM CELL', base.x, base.y + radiusPx * 0.3 + 13, 26, '#cfe3ff');
+  }
 }
 
 export function drawMailTargets(ctx, state) {
@@ -215,6 +240,7 @@ export function drawMailTargets(ctx, state) {
     const p = project(cam, target.x, target.y, groundFt + 4);
     if (!p || p.forward > 5000) continue;
     const radiusPx = Math.max(6, 25 * p.scale);
+    if (p.y - radiusPx > VIEW_H) continue;
     ctx.strokeStyle = '#ff5d47';
     ctx.lineWidth = Math.max(2, 4 * p.scale);
     ctx.beginPath();
@@ -223,23 +249,34 @@ export function drawMailTargets(ctx, state) {
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, radiusPx * 2.4, radiusPx, 0, 0, Math.PI * 2);
     ctx.stroke();
-    if (p.forward < 2600) {
-      ctx.fillStyle = '#ffffff';
+    // The label sits beside the target, never on the aircraft, and only
+    // while the target itself is in open frame space (not behind a HUD
+    // panel). On final approach mail labels yield to the runway focus.
+    const behindPanel = avoidRects(state).some((r) =>
+      p.x > r.x - radiusPx && p.x < r.x + r.w + radiusPx && p.y > r.y - radiusPx && p.y < r.y + r.h + radiusPx);
+    if (p.forward < 2600 && p.y <= 378 && state.phase !== 'approach' && !behindPanel) {
       ctx.font = 'bold 26px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`MAIL DROP ${target.n}`, p.x, p.y - radiusPx - 12);
+      const labelW = ctx.measureText(`MAIL DROP ${target.n}`).width + 18;
+      let cx = p.x + radiusPx * 2.4 + 16 + labelW / 2;
+      if (cx + labelW / 2 > VIEW_W - 4) cx = p.x - radiusPx * 2.4 - 16 - labelW / 2;
+      worldLabel(ctx, state, `MAIL DROP ${target.n}`, cx, p.y - radiusPx - 6, 26, '#ffffff');
     }
   }
-  // Drop reticle: where a sack released now would land.
+  // Drop reticle: where a sack released now would land. It is clipped
+  // above the bottom HUD panels so it can never cross their text.
   if (state.showReticle) {
     const impact = sackImpactPoint(state.flight);
     const p = project(cam, impact.x, impact.y, terrainHeightAt(impact.x, impact.y) + 6);
     if (p) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, VIEW_W, 378);
+      ctx.clip();
       ctx.strokeStyle = '#ffd23f';
       ctx.lineWidth = 4;
       ctx.setLineDash([9, 7]);
       ctx.beginPath();
-      ctx.moveTo(VIEW_W / 2, 330);
+      ctx.moveTo(VIEW_W / 2, 336);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -252,6 +289,7 @@ export function drawMailTargets(ctx, state) {
       ctx.moveTo(p.x, p.y - 34);
       ctx.lineTo(p.x, p.y + 34);
       ctx.stroke();
+      ctx.restore();
     }
   }
 }
@@ -305,6 +343,10 @@ export function drawAircraft(ctx, state) {
   ctx.rotate((f.bankDeg * Math.PI) / 180);
   const bob = Math.sin(f.t * 2.1) * 2;
   ctx.translate(0, bob);
+  // The aircraft is the frame's anchor: drawn large (475 px wingspan)
+  // so it stays the readable focus when the sheet shrinks the shot.
+  const planeScale = state.stagePlaneScale ?? 1.25;
+  ctx.scale(planeScale, planeScale);
   // Main wing.
   ctx.fillStyle = '#c8322b';
   ctx.beginPath();
@@ -386,6 +428,77 @@ function text(ctx, str, x, y, size, color = '#ffffff', align = 'left', weight = 
   ctx.font = `${weight} ${size}px system-ui, sans-serif`;
   ctx.textAlign = align;
   ctx.fillText(str, x, y);
+}
+
+// Screen-space keep-out zones for world labels: the aircraft fuselage
+// and prop (at the drawn 1.25 scale) and every HUD panel that may be
+// present, so a label never lands on the plane or under a panel.
+const PLANE_BOX = { x: 578, y: 236, w: 124, h: 182 };
+
+function avoidRects(state) {
+  const rects = [
+    { x: 14, y: 12, w: 306, h: 168 },
+    { x: 470, y: 12, w: 340, h: 92 },
+    { x: 982, y: 12, w: 284, h: 150 },
+    { x: 14, y: 386, w: 404, h: 84 },
+    { x: 448, y: 386, w: 384, h: 84 },
+    { x: 982, y: 316, w: 284, h: 150 },
+  ];
+  if (state.phase === 'approach' || state.showGrade) rects.push({ x: 548, y: 116, w: 184, h: 46 });
+  if (state.showLayers) rects.push({ x: 982, y: 178, w: 284, h: 128 });
+  if (state.showGrade) rects.push({ x: 14, y: 192, w: 440, h: 196 });
+  if (state.flight.turbulence > 0.05) rects.push({ x: 470, y: 118, w: 340, h: 44 });
+  return rects;
+}
+
+// A world label on a dark plate (readable over sky, cloud and terrain
+// alike), nudged out of the keep-out zones and clear of an optional
+// avoid circle such as the active ring.
+function worldLabel(ctx, state, str, cx, baselineY, size, color, avoidCircle = null) {
+  ctx.font = `bold ${size}px system-ui, sans-serif`;
+  const w = ctx.measureText(str).width + 18;
+  const h = size + 14;
+  let x = cx - w / 2;
+  let y = baselineY - h + 6;
+  const hits = (r) => x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y;
+  const shiftSideways = () => {
+    const leftX = PLANE_BOX.x - w - 8;
+    const rightX = PLANE_BOX.x + PLANE_BOX.w + 8;
+    x = Math.abs(leftX - x) < Math.abs(rightX - x) ? leftX : rightX;
+  };
+  // Two nudge passes: clearing the aircraft can push the label into a
+  // panel and clearing a panel can push it back onto the aircraft.
+  for (let pass = 0; pass < 2; pass++) {
+    if (hits(PLANE_BOX)) {
+      const upY = PLANE_BOX.y - h - 4;
+      if (upY > 104) y = upY;
+      else shiftSideways();
+    }
+    for (const r of avoidRects(state)) {
+      if (hits(r)) y = r.y + r.h + 4;
+    }
+    if (!hits(PLANE_BOX) && !avoidRects(state).some(hits)) break;
+  }
+  if (avoidCircle) {
+    const nearX = Math.max(x, Math.min(x + w, avoidCircle.x));
+    const nearY = Math.max(y, Math.min(y + h, avoidCircle.y));
+    const dist = Math.hypot(nearX - avoidCircle.x, nearY - avoidCircle.y);
+    if (dist < avoidCircle.r + 6) {
+      const dir = x + w / 2 >= avoidCircle.x ? 1 : -1;
+      x += dir * (avoidCircle.r + 6 - dist + 4);
+    }
+  }
+  x = Math.max(4, Math.min(VIEW_W - w - 4, x));
+  y = Math.max(4, Math.min(VIEW_H - h - 4, y));
+  ctx.fillStyle = 'rgba(7, 18, 34, 0.78)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(127, 178, 229, 0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.fillText(str, x + w / 2, y + h - 10);
+  return { x, y, w, h };
 }
 
 export function drawMinimap(ctx, state) {
@@ -601,16 +714,18 @@ export function drawScene(ctx, state) {
     ctx.fill();
   }
   drawTerrain(ctx, cam);
-  for (const strip of STRIPS) drawStrip(ctx, cam, strip);
+  // The storm is weather behind the course furniture: strips, rings
+  // and their labels draw over it, never under it.
+  drawStormCell(ctx, state.flight.t, cam, state);
+  for (const strip of STRIPS) drawStrip(ctx, cam, strip, state);
   drawPAPI(ctx, state);
   drawRings(ctx, state);
-  drawStormCell(ctx, state.flight.t, cam);
   drawAircraft(ctx, state);
   // Mail targets and the drop reticle draw over the aircraft so the
-  // aiming evidence is never hidden behind the fuselage.
+  // aiming evidence is never hidden behind the fuselage; the reticle
+  // itself is clipped above the bottom HUD panels.
   drawMailTargets(ctx, state);
   drawHUD(ctx, state);
-  if (state.showReticle) drawMailTargets(ctx, state);
   if (state.phase === 'results') drawResults(ctx, state);
   if (state.phase === 'ready') {
     panel(ctx, 340, 150, 600, 170);

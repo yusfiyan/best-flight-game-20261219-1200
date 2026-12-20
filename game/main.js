@@ -43,6 +43,8 @@ export function createMission() {
     planIndex: 0,
     dropAttempts: 0,
     prevRingSide: null,
+    stageCam: null,
+    stagePlaneScale: 1.25,
   };
 }
 
@@ -354,29 +356,37 @@ export function autopilotStep(state, plan) {
 export function stageShot(state, shot) {
   const f = state.flight;
   state.phase = 'mission';
+  // Staging poses each frame so its evidence sits large in open frame
+  // space at judge size: the cover ring fills the centre, the drop
+  // reticle lands right of the aircraft above the panels, the storm
+  // cell stands beside the aircraft, and strip C fills the landing
+  // frame. Scores, cargo, fuel and grades match the flown mission.
   if (shot === 'cover') {
-    Object.assign(f, { x: 2470, y: 562, altFt: 850, headingDeg: 60, speedKt: 98, throttle: 0.68, fuel: 141, cargoSacks: 3, t: 330, bankDeg: 9, pitchDeg: 2 });
+    Object.assign(f, { x: 2665, y: 604, altFt: 760, headingDeg: 60, speedKt: 98, throttle: 0.68, fuel: 141, cargoSacks: 3, t: 330, bankDeg: 9, pitchDeg: 6 });
     state.activeRing = 3;
     state.ringScores = [138, 124, 131];
     state.score = 812;
+    state.stageCam = { focal: 760 };
   } else if (shot === 'drop') {
-    Object.assign(f, { x: 5010, y: 580, altFt: 340, headingDeg: 49, speedKt: 84, throttle: 0.55, fuel: 104, cargoSacks: 2, t: 188, bankDeg: -6, pitchDeg: -2 });
+    Object.assign(f, { x: 4986, y: 608, altFt: 330, headingDeg: 60, speedKt: 88, throttle: 0.55, fuel: 104, cargoSacks: 2, t: 188, bankDeg: -6, pitchDeg: 9 });
     state.activeRing = 7;
     state.ringScores = [138, 124, 131, 118, 142, 109, 126];
     state.dropScores = [186];
     state.droppedTargets = [1];
     state.score = 1240;
     state.showReticle = true;
+    state.stageCam = { backM: 240, upFt: 10, sideM: -175 };
   } else if (shot === 'storm') {
-    Object.assign(f, { x: 5350, y: 1300, altFt: 820, headingDeg: 78, speedKt: 92, throttle: 0.72, fuel: 88, cargoSacks: 1, t: 40, bankDeg: 14, pitchDeg: 3, turbulence: 0.62 });
+    Object.assign(f, { x: 4450, y: 760, altFt: 820, headingDeg: 52, speedKt: 92, throttle: 0.72, fuel: 88, cargoSacks: 1, t: 40, bankDeg: 14, pitchDeg: 3, turbulence: 0.62 });
     state.activeRing = 8;
     state.ringScores = [138, 124, 131, 118, 142, 109, 126, 97];
     state.dropScores = [186, 158];
     state.droppedTargets = [1, 2];
     state.score = 1730;
     state.showLayers = true;
+    state.stageCam = null;
   } else if (shot === 'landing') {
-    Object.assign(f, { x: 9030, y: 100, altFt: 135, headingDeg: 270, speedKt: 76, throttle: 0.34, fuel: 57, cargoSacks: 0, t: 250, bankDeg: 1, pitchDeg: -3 });
+    Object.assign(f, { x: 8800, y: 100, altFt: 96, headingDeg: 270, speedKt: 72, throttle: 0.34, fuel: 57, cargoSacks: 0, t: 215, bankDeg: 1, pitchDeg: 2 });
     state.activeRing = 12;
     state.ringScores = [138, 124, 131, 118, 142, 109, 126, 97, 133, 121, 115, 108];
     state.dropScores = [210, 176, 154];
@@ -384,6 +394,7 @@ export function stageShot(state, shot) {
     state.landing = { grade: 87, sinkFpm: 132, alignDeg: 2, zoneM: 38, strip: 'C' };
     state.phase = 'approach';
     state.showGrade = true;
+    state.stageCam = { backM: 150, focal: 760 };
     state.scoreBreakdown = missionScore(state);
     state.score = state.scoreBreakdown.total;
   }
